@@ -1,0 +1,6 @@
+{
+  "name": "Casino Block Tower",
+  "description": "Physics game on Solana where players balance and survive in a block tower.",
+  "requestFramePermissions": [],
+  "capabilities": []
+}

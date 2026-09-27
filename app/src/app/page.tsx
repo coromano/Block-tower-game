@@ -324,7 +324,7 @@ export default function Home() {
         if (Math.random() < 0.3) { gameRef.current?.triggerFloorTrap(); nuevos.push("FLOOR CRACK 🕳️"); }
         if (Math.random() < 0.3) { 
             gameRef.current?.triggerFloorTrap(); 
-            playSfx('/sounds/trap.m4a'); // <-- Aquí se reproduce el sonido
+            playSfx('/sounds/trap.mp3'); // <-- Aquí se reproduce el sonido
             nuevos.push("FLOOR CRACK 🕳️"); 
         }
         if (Math.random() < 0.6) { gameRef.current?.triggerEarthquake(); nuevos.push("EARTHQUAKE 🌍"); }

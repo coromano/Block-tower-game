@@ -18,8 +18,8 @@ export default function AppWalletProvider({
 }: {
   children: React.ReactNode;
 }) {
-  // Configuración para LOCALHOST
-  const endpoint = "http://127.0.0.1:8899"; 
+  // Configuración RPC (devnet por defecto o variable de entorno)
+  const endpoint = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.devnet.solana.com"; 
 
   const wallets = useMemo(
     () => [
