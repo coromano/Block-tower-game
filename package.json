@@ -1,21 +1,22 @@
 {
-  "name": "casino-block-tower",
-  "version": "0.1.0",
+  "name": "block-tower",
+  "version": "0.2.0",
   "private": true,
-  "workspaces": [
-    "app"
-  ],
+  "description": "Contrato Anchor + tests. El frontend (Next.js) vive en ./app y tiene su propio package.json.",
   "scripts": {
-    "dev": "npm run dev --workspace=app",
-    "build": "npm run build --workspace=app",
-    "start": "npm run start --workspace=app",
-    "lint": "npm run lint --workspace=app"
-  },
-  "dependencies": {
-    "@coral-xyz/anchor": "^0.32.1"
+    "dev": "npm --prefix app run dev",
+    "build": "npm --prefix app run build",
+    "lint": "npm --prefix app run lint",
+    "test:anchor": "anchor test"
   },
   "devDependencies": {
+    "@coral-xyz/anchor": "^0.32.1",
+    "@types/chai": "^4.3.0",
+    "@types/mocha": "^10.0.0",
+    "chai": "^4.3.4",
+    "mocha": "^10.0.0",
     "prettier": "^2.6.2",
+    "ts-mocha": "^10.0.0",
     "typescript": "^5.0.0"
   }
 }

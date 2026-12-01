@@ -1,35 +1,16 @@
 "use client";
-
 import React, { useMemo } from "react";
-import {
-  ConnectionProvider,
-  WalletProvider,
-} from "@solana/wallet-adapter-react";
-import { PhantomWalletAdapter } from "@solana/wallet-adapter-wallets";
-import {
-  WalletModalProvider,
-} from "@solana/wallet-adapter-react-ui";
+import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
+import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
+import "@solana/wallet-adapter-react-ui/styles.css";
+import { RPC_URL } from "@/lib/config";
 
-// !!! CORRECCIÓN AQUÍ: Usar import en lugar de require
-import "@solana/wallet-adapter-react-ui/styles.css"; 
-
-export default function AppWalletProvider({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  // Configuración RPC (devnet por defecto o variable de entorno)
-  const endpoint = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.devnet.solana.com"; 
-
-  const wallets = useMemo(
-    () => [
-      new PhantomWalletAdapter(),
-    ],
-    []
-  );
-
+export default function AppWalletProvider({ children }: { children: React.ReactNode }) {
+  // Phantom, Solflare, Backpack, etc. se detectan solos vía Wallet Standard:
+  // no hace falta empaquetar adaptadores (ahorra mucho peso en el bundle).
+  const wallets = useMemo(() => [], []);
   return (
-    <ConnectionProvider endpoint={endpoint}>
+    <ConnectionProvider endpoint={RPC_URL} config={{ commitment: "confirmed" }}>
       <WalletProvider wallets={wallets} autoConnect>
         <WalletModalProvider>{children}</WalletModalProvider>
       </WalletProvider>

@@ -1,0 +1,803 @@
+{
+  "address": "9bygE6GBpYoj6Yz77VEJEy1Rpf59uaWHcdNdzFwbg6Yu",
+  "metadata": {
+    "name": "casino_solana",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Created with Anchor"
+  },
+  "docs": [
+    "Programa de Block Tower.",
+    "",
+    "Flujo del dinero:",
+    "1. El jugador compra bloques: el SOL va al `vault` (PDA del programa) y una",
+    "comisión opcional a `fee_wallet`.",
+    "2. Para jugar, el jugador compromete N bloques con `iniciar_ronda`: se",
+    "descuentan en ese momento, así no se puede abandonar una ronda mala y",
+    "reintentar gratis. La semilla de la ronda depende de `ronda_id`.",
+    "3. Al terminar, el servidor del juego (`game_authority`) repite la partida,",
+    "calcula el puntaje de habilidad y llama a `liquidar_partida`, que acredita",
+    "el premio como saldo pendiente del jugador.",
+    "4. El jugador retira su saldo pendiente con `reclamar`. Solo el propio",
+    "jugador puede retirar; el servidor nunca mueve SOL fuera del vault."
+  ],
+  "instructions": [
+    {
+      "name": "inicializar",
+      "docs": [
+        "Crea la configuración global y el vault. Quien firma queda como admin."
+      ],
+      "discriminator": [
+        38,
+        175,
+        49,
+        47,
+        251,
+        17,
+        202,
+        203
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "ConfigParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "actualizar_config",
+      "docs": [
+        "El admin cambia parámetros (autoridad del juego, comisión, precio, pausa...)."
+      ],
+      "discriminator": [
+        104,
+        51,
+        177,
+        162,
+        12,
+        216,
+        168,
+        41
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "ConfigParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "fondear_pozo",
+      "docs": [
+        "Cualquiera puede agregar SOL al pozo (por ejemplo, el admin para sembrarlo)."
+      ],
+      "discriminator": [
+        228,
+        160,
+        62,
+        108,
+        36,
+        48,
+        251,
+        11
+      ],
+      "accounts": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "donante",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "monto",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "inicializar_jugador",
+      "discriminator": [
+        172,
+        137,
+        156,
+        204,
+        247,
+        178,
+        116,
+        113
+      ],
+      "accounts": [
+        {
+          "name": "jugador",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "comprar_bloques",
+      "docs": [
+        "Compra `cantidad` bloques al precio fijo de la configuración."
+      ],
+      "discriminator": [
+        56,
+        192,
+        60,
+        93,
+        180,
+        213,
+        74,
+        129
+      ],
+      "accounts": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "jugador",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "fee_wallet",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "cantidad",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "iniciar_ronda",
+      "docs": [
+        "El jugador compromete `bloques` para una ronda. Se descuentan ya.",
+        "`clave_sesion` es una llave efímera generada en el navegador: con ella el",
+        "cliente firma sus jugadas al final sin pedir otra aprobación a la billetera."
+      ],
+      "discriminator": [
+        178,
+        126,
+        40,
+        157,
+        174,
+        109,
+        179,
+        4
+      ],
+      "accounts": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "jugador",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "bloques",
+          "type": "u64"
+        },
+        {
+          "name": "clave_sesion",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "liquidar_partida",
+      "docs": [
+        "Solo la `game_authority` (servidor del juego) puede liquidar una ronda.",
+        "El premio queda como saldo pendiente; nunca sale SOL en esta instrucción."
+      ],
+      "discriminator": [
+        147,
+        159,
+        129,
+        54,
+        50,
+        62,
+        66,
+        90
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        },
+        {
+          "name": "vault"
+        },
+        {
+          "name": "jugador",
+          "writable": true
+        },
+        {
+          "name": "game_authority",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "ronda_id",
+          "type": "u64"
+        },
+        {
+          "name": "puntaje",
+          "type": "u64"
+        },
+        {
+          "name": "premio",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "reclamar",
+      "docs": [
+        "El jugador retira todo su saldo pendiente desde el vault."
+      ],
+      "discriminator": [
+        119,
+        228,
+        220,
+        95,
+        166,
+        144,
+        11,
+        60
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "jugador",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "retirar_casa",
+      "docs": [
+        "El admin retira ganancias de la casa. Nunca puede tocar lo que se les",
+        "debe a los jugadores (`total_pendiente`) ni la renta del vault."
+      ],
+      "discriminator": [
+        240,
+        103,
+        242,
+        173,
+        154,
+        88,
+        114,
+        159
+      ],
+      "accounts": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "monto",
+          "type": "u64"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "Jugador",
+      "discriminator": [
+        251,
+        255,
+        202,
+        218,
+        14,
+        82,
+        62,
+        25
+      ]
+    }
+  ],
+  "types": [
+    {
+      "name": "Config",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "game_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "precio_bloque",
+            "type": "u64"
+          },
+          {
+            "name": "max_payout_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_multiplicador_bps",
+            "type": "u32"
+          },
+          {
+            "name": "total_pendiente",
+            "type": "u64"
+          },
+          {
+            "name": "pausado",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "vault_bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "game_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "precio_bloque",
+            "type": "u64"
+          },
+          {
+            "name": "max_payout_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_multiplicador_bps",
+            "type": "u32"
+          },
+          {
+            "name": "pausado",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Jugador",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "creditos",
+            "type": "u64"
+          },
+          {
+            "name": "pendiente",
+            "type": "u64"
+          },
+          {
+            "name": "total_invertido",
+            "type": "u64"
+          },
+          {
+            "name": "total_ganado",
+            "type": "u64"
+          },
+          {
+            "name": "record_puntaje",
+            "type": "u64"
+          },
+          {
+            "name": "partidas",
+            "type": "u64"
+          },
+          {
+            "name": "ronda_id",
+            "type": "u64"
+          },
+          {
+            "name": "ronda_bloques",
+            "type": "u64"
+          },
+          {
+            "name": "ronda_inicio",
+            "type": "i64"
+          },
+          {
+            "name": "ronda_clave",
+            "type": "pubkey"
+          },
+          {
+            "name": "ronda_activa",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BloquesComprados",
+      "type": {
+        "fields": [
+          {
+            "name": "jugador",
+            "type": "pubkey"
+          },
+          {
+            "name": "cantidad",
+            "type": "u64"
+          },
+          {
+            "name": "costo",
+            "type": "u64"
+          },
+          {
+            "name": "comision",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "ConfigActualizada",
+      "type": {
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "game_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_wallet",
+            "type": "pubkey"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "PartidaLiquidada",
+      "type": {
+        "fields": [
+          {
+            "name": "jugador",
+            "type": "pubkey"
+          },
+          {
+            "name": "ronda_id",
+            "type": "u64"
+          },
+          {
+            "name": "bloques_usados",
+            "type": "u64"
+          },
+          {
+            "name": "puntaje",
+            "type": "u64"
+          },
+          {
+            "name": "premio",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "PremioReclamado",
+      "type": {
+        "fields": [
+          {
+            "name": "jugador",
+            "type": "pubkey"
+          },
+          {
+            "name": "monto",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "RondaIniciada",
+      "type": {
+        "fields": [
+          {
+            "name": "jugador",
+            "type": "pubkey"
+          },
+          {
+            "name": "ronda_id",
+            "type": "u64"
+          },
+          {
+            "name": "bloques",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "MontoInvalido",
+      "msg": "Monto inválido"
+    },
+    {
+      "code": 6001,
+      "name": "CantidadInvalida",
+      "msg": "Cantidad de bloques inválida"
+    },
+    {
+      "code": 6002,
+      "name": "ParametroInvalido",
+      "msg": "Parámetro de configuración inválido"
+    },
+    {
+      "code": 6003,
+      "name": "JuegoPausado",
+      "msg": "El juego está pausado"
+    },
+    {
+      "code": 6004,
+      "name": "Overflow",
+      "msg": "Desbordamiento aritmético"
+    },
+    {
+      "code": 6005,
+      "name": "RondaInvalida",
+      "msg": "La ronda no está activa o ya fue liquidada"
+    },
+    {
+      "code": 6006,
+      "name": "RondaEnCurso",
+      "msg": "Ya tienes una ronda en curso"
+    },
+    {
+      "code": 6007,
+      "name": "CreditosInsuficientes",
+      "msg": "El jugador no tiene suficientes bloques"
+    },
+    {
+      "code": 6008,
+      "name": "PremioExcesivo",
+      "msg": "El premio supera los topes permitidos"
+    },
+    {
+      "code": 6009,
+      "name": "SinSaldo",
+      "msg": "No hay saldo para reclamar"
+    },
+    {
+      "code": 6010,
+      "name": "FondosInsuficientes",
+      "msg": "Fondos insuficientes en el pozo"
+    },
+    {
+      "code": 6011,
+      "name": "NoAutorizado",
+      "msg": "No autorizado"
+    }
+  ],
+  "events": [
+    {
+      "name": "BloquesComprados",
+      "discriminator": [
+        99,
+        222,
+        149,
+        23,
+        208,
+        216,
+        29,
+        175
+      ]
+    },
+    {
+      "name": "ConfigActualizada",
+      "discriminator": [
+        178,
+        39,
+        143,
+        113,
+        92,
+        146,
+        252,
+        3
+      ]
+    },
+    {
+      "name": "PartidaLiquidada",
+      "discriminator": [
+        236,
+        202,
+        147,
+        99,
+        255,
+        251,
+        214,
+        76
+      ]
+    },
+    {
+      "name": "PremioReclamado",
+      "discriminator": [
+        48,
+        247,
+        14,
+        62,
+        251,
+        226,
+        12,
+        109
+      ]
+    },
+    {
+      "name": "RondaIniciada",
+      "discriminator": [
+        238,
+        194,
+        159,
+        174,
+        49,
+        250,
+        119,
+        168
+      ]
+    }
+  ]
+}
