@@ -6,38 +6,41 @@ import { PublicKey, SystemProgram } from "@solana/web3.js";
 import {
   CONFIG_PDA,
   ConfigAccount,
+  ConfigParams,
   JugadorAccount,
+  PROGRAM_DATA_PDA,
+  TEMPORADA_PDA,
+  TemporadaAccount,
   VAULT_PDA,
+  calcularBolsas,
   getProgram,
   jugadorPda,
-  pozoLibre,
 } from "@/lib/program";
 
-export type ConfigForm = {
-  gameAuthority: string;
-  feeWallet: string;
-  feeBps: number;
-  precioLamports: number;
-  maxPayoutBps: number;
-  maxMultiplicadorBps: number;
-  pausado: boolean;
-};
-
 const REFRESH_MS = 20_000;
+const sp = SystemProgram.programId;
 
-/** Estado on-chain del casino + acciones (comprar, jugar, reclamar, admin). */
+/** Lee la upgrade authority del programa (ProgramData: tag u32, slot u64, Option<Pubkey>). */
+function upgradeAuthority(data: Buffer | undefined): PublicKey | null {
+  if (!data || data.length < 45 || data[12] !== 1) return null;
+  return new PublicKey(data.subarray(13, 45));
+}
+
+/** Estado on-chain del casino + acciones de jugador y de administración. */
 export function useCasino() {
   const { connection } = useConnection();
   const wallet = useAnchorWallet();
 
   const [config, setConfig] = useState<ConfigAccount | null>(null);
+  const [temporada, setTemporada] = useState<TemporadaAccount | null>(null);
   const [jugador, setJugador] = useState<JugadorAccount | null>(null);
   const [vaultLamports, setVaultLamports] = useState(0);
   const [rent, setRent] = useState(890_880);
+  const [upgradeAuth, setUpgradeAuth] = useState<PublicKey | null>(null);
   const [cargado, setCargado] = useState(false);
   const [programaOk, setProgramaOk] = useState(true);
+  const [ahora, setAhora] = useState(() => Math.floor(Date.now() / 1000));
 
-  // Lecturas sin billetera: un provider de solo lectura alcanza.
   const ro = useMemo(() => {
     const dummy = {
       publicKey: PublicKey.default,
@@ -49,16 +52,20 @@ export function useCasino() {
 
   const refresh = useCallback(async () => {
     try {
-      const [cfg, vault, info, r] = await Promise.all([
+      const [cfg, temp, vault, info, pdata, r] = await Promise.all([
         ro.accounts.config.fetchNullable(CONFIG_PDA),
+        ro.accounts.temporada.fetchNullable(TEMPORADA_PDA),
         connection.getBalance(VAULT_PDA),
         connection.getAccountInfo(ro.program.programId),
+        connection.getAccountInfo(PROGRAM_DATA_PDA),
         connection.getMinimumBalanceForRentExemption(0),
       ]);
       setConfig(cfg);
+      setTemporada(temp);
       setVaultLamports(vault);
       setRent(r);
       setProgramaOk(Boolean(info?.executable));
+      setUpgradeAuth(upgradeAuthority(pdata?.data));
       setJugador(wallet ? await ro.accounts.jugador.fetchNullable(jugadorPda(wallet.publicKey)) : null);
     } catch (e) {
       console.warn("No se pudo leer el estado on-chain", e);
@@ -75,6 +82,12 @@ export function useCasino() {
     return () => clearInterval(id);
   }, [refresh]);
 
+  // Reloj para mostrar el goteo y las cuentas regresivas en vivo.
+  useEffect(() => {
+    const id = setInterval(() => setAhora(Math.floor(Date.now() / 1000)), 5_000);
+    return () => clearInterval(id);
+  }, []);
+
   const run = useCallback(
     async (fn: () => Promise<string>) => {
       const sig = await fn();
@@ -89,7 +102,6 @@ export function useCasino() {
     return wallet.publicKey;
   };
 
-  /** Compra bloques; si la cuenta de jugador no existe la crea en la misma transacción. */
   const comprarBloques = (cantidad: number) =>
     run(async () => {
       const user = needWallet();
@@ -100,19 +112,12 @@ export function useCasino() {
         : [
             await ro.program.methods
               .inicializarJugador()
-              .accountsPartial({ jugador: jugadorKey, user, systemProgram: SystemProgram.programId })
+              .accountsPartial({ jugador: jugadorKey, user, systemProgram: sp })
               .instruction(),
           ];
       return ro.program.methods
         .comprarBloques(new BN(cantidad))
-        .accountsPartial({
-          config: CONFIG_PDA,
-          vault: VAULT_PDA,
-          jugador: jugadorKey,
-          user,
-          feeWallet: config.feeWallet,
-          systemProgram: SystemProgram.programId,
-        })
+        .accountsPartial({ config: CONFIG_PDA, vault: VAULT_PDA, jugador: jugadorKey, user, feeWallet: config.feeWallet, systemProgram: sp })
         .preInstructions(pre)
         .rpc();
     });
@@ -131,40 +136,8 @@ export function useCasino() {
       const user = needWallet();
       return ro.program.methods
         .reclamar()
-        .accountsPartial({
-          config: CONFIG_PDA,
-          vault: VAULT_PDA,
-          jugador: jugadorPda(user),
-          user,
-          systemProgram: SystemProgram.programId,
-        })
+        .accountsPartial({ config: CONFIG_PDA, vault: VAULT_PDA, jugador: jugadorPda(user), user, systemProgram: sp })
         .rpc();
-    });
-
-  // --- Admin ---
-  const toParams = (f: ConfigForm) => ({
-    gameAuthority: new PublicKey(f.gameAuthority),
-    feeWallet: new PublicKey(f.feeWallet),
-    feeBps: f.feeBps,
-    precioBloque: new BN(f.precioLamports),
-    maxPayoutBps: f.maxPayoutBps,
-    maxMultiplicadorBps: f.maxMultiplicadorBps,
-    pausado: f.pausado,
-  });
-
-  const inicializar = (f: ConfigForm) =>
-    run(async () => {
-      const admin = needWallet();
-      return ro.program.methods
-        .inicializar(toParams(f))
-        .accountsPartial({ config: CONFIG_PDA, vault: VAULT_PDA, admin, systemProgram: SystemProgram.programId })
-        .rpc();
-    });
-
-  const actualizarConfig = (f: ConfigForm) =>
-    run(async () => {
-      const admin = needWallet();
-      return ro.program.methods.actualizarConfig(toParams(f)).accountsPartial({ config: CONFIG_PDA, admin }).rpc();
     });
 
   const fondearPozo = (lamports: number) =>
@@ -172,37 +145,72 @@ export function useCasino() {
       const donante = needWallet();
       return ro.program.methods
         .fondearPozo(new BN(lamports))
-        .accountsPartial({ config: CONFIG_PDA, vault: VAULT_PDA, donante, systemProgram: SystemProgram.programId })
+        .accountsPartial({ config: CONFIG_PDA, vault: VAULT_PDA, donante, systemProgram: sp })
         .rpc();
     });
 
-  const retirarCasa = (lamports: number) =>
+  // --- Administración (sin retiros: solo parámetros con timelock y pausa) ---
+  const inicializar = (params: ConfigParams, timelockSeg: number) =>
     run(async () => {
       const admin = needWallet();
       return ro.program.methods
-        .retirarCasa(new BN(lamports))
-        .accountsPartial({ config: CONFIG_PDA, vault: VAULT_PDA, admin, systemProgram: SystemProgram.programId })
+        .inicializar(params, new BN(timelockSeg))
+        .accountsPartial({
+          config: CONFIG_PDA,
+          temporada: TEMPORADA_PDA,
+          vault: VAULT_PDA,
+          admin,
+          program: ro.program.programId,
+          programData: PROGRAM_DATA_PDA,
+          systemProgram: sp,
+        })
         .rpc();
     });
 
-  const esAdmin = Boolean(wallet && config && config.admin.equals(wallet.publicKey));
+  const proponerConfig = (params: ConfigParams) =>
+    run(async () => {
+      const admin = needWallet();
+      return ro.program.methods.proponerConfig(params).accountsPartial({ config: CONFIG_PDA, admin }).rpc();
+    });
 
+  const cancelarPropuesta = () =>
+    run(async () => {
+      const admin = needWallet();
+      return ro.program.methods.cancelarPropuesta().accountsPartial({ config: CONFIG_PDA, admin }).rpc();
+    });
+
+  const aplicarConfig = () =>
+    run(async () => ro.program.methods.aplicarConfig().accountsPartial({ config: CONFIG_PDA }).rpc());
+
+  const pausar = (pausado: boolean) =>
+    run(async () => {
+      const admin = needWallet();
+      return ro.program.methods.pausar(pausado).accountsPartial({ config: CONFIG_PDA, admin }).rpc();
+    });
+
+  const me = wallet?.publicKey;
   return {
     cargado,
     programaOk,
     config,
+    temporada,
     jugador,
     vaultLamports,
-    pozoLibre: pozoLibre(vaultLamports, rent, config),
-    esAdmin,
+    ahora,
+    bolsas: calcularBolsas(config, vaultLamports, rent, ahora),
+    esAdmin: Boolean(me && config?.admin.equals(me)),
+    esUpgradeAuthority: Boolean(me && upgradeAuth?.equals(me)),
+    upgradeAuthority: upgradeAuth,
     refresh,
     comprarBloques,
     iniciarRonda,
     reclamar,
-    inicializar,
-    actualizarConfig,
     fondearPozo,
-    retirarCasa,
+    inicializar,
+    proponerConfig,
+    cancelarPropuesta,
+    aplicarConfig,
+    pausar,
   };
 }
 

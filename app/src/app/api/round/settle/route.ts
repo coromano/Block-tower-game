@@ -4,9 +4,10 @@ import { PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 import { VENTANA_LIQUIDACION, settleMessage } from "@/lib/config";
-import { CONFIG_PDA, VAULT_PDA, jugadorPda, pozoLibre } from "@/lib/program";
+import { CONFIG_PDA, TEMPORADA_PDA, VAULT_PDA, jugadorPda } from "@/lib/program";
 import { serverProgram } from "@/lib/server/gameAuthority";
-import { dropsHash, roundSeed } from "@/lib/server/seed";
+import { dropsHash } from "@/lib/server/drops";
+import { cerrarTemporadaSiVencio } from "@/lib/server/temporada";
 import { replayRound, validateDrops } from "@/lib/sim/towerSim";
 import { scoreRound } from "@/lib/skill";
 
@@ -14,9 +15,10 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 /**
- * Liquida una ronda: repite la partida en el servidor con la semilla de la
- * ronda y los lanzamientos del jugador, calcula el puntaje de habilidad y
- * acredita el premio on-chain. El cliente nunca informa su propio puntaje.
+ * Liquida una ronda: repite la partida con la semilla on-chain y las jugadas
+ * del jugador, calcula puntaje y premio base, y los envía al contrato junto
+ * con las jugadas (quedan públicas para auditoría). El contrato aplica la
+ * racha, los topes, el jackpot y el ranking de temporada.
  */
 export async function POST(req: Request) {
   try {
@@ -31,13 +33,13 @@ export async function POST(req: Request) {
     const drops = validateDrops(body?.drops);
     if (typeof drops === "string") return NextResponse.json({ error: drops }, { status: 400 });
 
-    const { program, accounts, connection, authority } = serverProgram();
+    const sp = serverProgram();
+    const { program, accounts, authority } = sp;
     const jugadorKey = jugadorPda(user);
-    const [config, jugador, vaultLamports, rent] = await Promise.all([
+    const [config, jugador, temporada] = await Promise.all([
       accounts.config.fetchNullable(CONFIG_PDA),
       accounts.jugador.fetchNullable(jugadorKey),
-      connection.getBalance(VAULT_PDA),
-      connection.getMinimumBalanceForRentExemption(0),
+      accounts.temporada.fetchNullable(TEMPORADA_PDA),
     ]);
     if (!config) return NextResponse.json({ error: "El juego no está inicializado" }, { status: 503 });
     if (!config.gameAuthority.equals(authority.publicKey)) {
@@ -64,36 +66,37 @@ export async function POST(req: Request) {
     if (transcurrido > VENTANA_LIQUIDACION.max) {
       return NextResponse.json({ error: "La ronda se entregó demasiado tarde y venció" }, { status: 410 });
     }
-
-    const bloques = jugador.rondaBloques.toNumber();
-    if (drops.length > bloques) {
+    if (drops.length > jugador.rondaBloques.toNumber()) {
       return NextResponse.json({ error: "Lanzaste más bloques de los comprometidos" }, { status: 400 });
     }
 
-    const precio = config.precioBloque.toNumber();
-    const result = scoreRound(replayRound(roundSeed(user.toBase58(), rondaId), drops), precio);
+    try {
+      await cerrarTemporadaSiVencio(sp, temporada);
+    } catch (e) {
+      console.warn("No se pudo cerrar la temporada", e);
+    }
 
-    // Mismos topes que aplica el contrato, para no enviar transacciones que fallen.
-    const topeMult = Math.floor((precio * bloques * config.maxMultiplicadorBps) / 10_000);
-    const topePozo = Math.floor((pozoLibre(vaultLamports, rent, config) * config.maxPayoutBps) / 10_000);
-    const premio = Math.max(0, Math.min(result.payoutLamports, topeMult, topePozo));
-
+    const result = scoreRound(replayRound(jugador.rondaSemilla, drops), config.precioBloque.toNumber());
     const signature = await program.methods
-      .liquidarPartida(new BN(rondaId), new BN(result.score), new BN(premio))
+      .liquidarPartida(new BN(rondaId), new BN(result.score), new BN(result.payoutLamports), drops)
       .accountsPartial({
         config: CONFIG_PDA,
+        temporada: TEMPORADA_PDA,
         vault: VAULT_PDA,
         jugador: jugadorKey,
         gameAuthority: authority.publicKey,
       })
       .rpc();
 
+    const despues = await accounts.jugador.fetchNullable(jugadorKey);
+    const ganado = (despues?.pendiente.toNumber() ?? 0) - jugador.pendiente.toNumber();
     return NextResponse.json({
       signature,
       score: result.score,
-      premioLamports: premio,
-      premioCalculado: result.payoutLamports,
-      limitadoPorPozo: premio < result.payoutLamports,
+      premioLamports: ganado,
+      premioBase: result.payoutLamports,
+      racha: despues?.racha ?? 0,
+      jackpot: result.score >= config.jackpotPuntaje.toNumber(),
       blocks: result.blocks,
     });
   } catch (e) {

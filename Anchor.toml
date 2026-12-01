@@ -6,10 +6,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-casino_solana = "9bygE6GBpYoj6Yz77VEJEy1Rpf59uaWHcdNdzFwbg6Yu"
+casino_solana = "ACL72wX9trDQ6YYJdbhYAPmZXfirVejpmCqBnThN5VfV"
 
 [programs.devnet]
-casino_solana = "9bygE6GBpYoj6Yz77VEJEy1Rpf59uaWHcdNdzFwbg6Yu"
+casino_solana = "ACL72wX9trDQ6YYJdbhYAPmZXfirVejpmCqBnThN5VfV"
 
 [registry]
 url = "https://api.apr.dev"

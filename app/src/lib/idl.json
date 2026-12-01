@@ -1,5 +1,5 @@
 {
-  "address": "9bygE6GBpYoj6Yz77VEJEy1Rpf59uaWHcdNdzFwbg6Yu",
+  "address": "ACL72wX9trDQ6YYJdbhYAPmZXfirVejpmCqBnThN5VfV",
   "metadata": {
     "name": "casino_solana",
     "version": "0.1.0",
@@ -7,25 +7,29 @@
     "description": "Created with Anchor"
   },
   "docs": [
-    "Programa de Block Tower.",
+    "Block Tower: bóveda sin retiros del dueño.",
     "",
-    "Flujo del dinero:",
-    "1. El jugador compra bloques: el SOL va al `vault` (PDA del programa) y una",
-    "comisión opcional a `fee_wallet`.",
-    "2. Para jugar, el jugador compromete N bloques con `iniciar_ronda`: se",
-    "descuentan en ese momento, así no se puede abandonar una ronda mala y",
-    "reintentar gratis. La semilla de la ronda depende de `ronda_id`.",
-    "3. Al terminar, el servidor del juego (`game_authority`) repite la partida,",
-    "calcula el puntaje de habilidad y llama a `liquidar_partida`, que acredita",
-    "el premio como saldo pendiente del jugador.",
-    "4. El jugador retira su saldo pendiente con `reclamar`. Solo el propio",
-    "jugador puede retirar; el servidor nunca mueve SOL fuera del vault."
+    "Todo el SOL vive en `vault` (PDA). No existe ninguna instrucción que permita",
+    "al admin sacarlo: solo sale hacia jugadores mediante `reclamar`, después de",
+    "ganarlo en una ronda, en el jackpot o en el cierre de una temporada.",
+    "",
+    "El saldo del vault se divide en bolsas contables:",
+    "reserva   → lo que aún no se puede repartir; gotea a `liberado` cada hora",
+    "liberado  → fondo para premios de ronda",
+    "jackpot   → crece con cada compra; se lo lleva quien supere `jackpot_puntaje`",
+    "temporada → se reparte al top 10 cuando termina la temporada",
+    "pendiente → premios ya ganados que los jugadores aún no retiraron",
+    "",
+    "Auditoría: cada liquidación guarda en la transacción la semilla y las",
+    "jugadas de la ronda, así cualquiera puede repetir la simulación y comprobar",
+    "el puntaje (ver `scripts/verificar-ronda.ts`)."
   ],
   "instructions": [
     {
       "name": "inicializar",
       "docs": [
-        "Crea la configuración global y el vault. Quien firma queda como admin."
+        "Crea la config, el vault y la primera temporada. Solo puede llamarla la",
+        "upgrade authority del programa (evita que un tercero se adelante)."
       ],
       "discriminator": [
         38,
@@ -43,6 +47,10 @@
           "writable": true
         },
         {
+          "name": "temporada",
+          "writable": true
+        },
+        {
           "name": "vault",
           "writable": true
         },
@@ -50,6 +58,12 @@
           "name": "admin",
           "writable": true,
           "signer": true
+        },
+        {
+          "name": "program"
+        },
+        {
+          "name": "program_data"
         },
         {
           "name": "system_program"
@@ -63,23 +77,28 @@
               "name": "ConfigParams"
             }
           }
+        },
+        {
+          "name": "timelock_seg",
+          "type": "i64"
         }
       ]
     },
     {
-      "name": "actualizar_config",
+      "name": "proponer_config",
       "docs": [
-        "El admin cambia parámetros (autoridad del juego, comisión, precio, pausa...)."
+        "El admin propone un cambio. Queda visible on-chain y recién se puede",
+        "aplicar cuando pasa el timelock, para que los jugadores puedan revisarlo."
       ],
       "discriminator": [
-        104,
-        51,
-        177,
-        162,
-        12,
-        216,
-        168,
-        41
+        159,
+        136,
+        57,
+        243,
+        90,
+        254,
+        161,
+        149
       ],
       "accounts": [
         {
@@ -103,9 +122,89 @@
       ]
     },
     {
+      "name": "cancelar_propuesta",
+      "discriminator": [
+        36,
+        70,
+        209,
+        246,
+        28,
+        154,
+        145,
+        139
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "aplicar_config",
+      "docs": [
+        "Cualquiera puede aplicar una propuesta una vez vencido el timelock."
+      ],
+      "discriminator": [
+        117,
+        211,
+        66,
+        204,
+        34,
+        25,
+        214,
+        15
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "pausar",
+      "docs": [
+        "Pausa inmediata de compras y rondas nuevas (emergencias). No afecta",
+        "`reclamar` ni `liquidar_partida`: los jugadores siempre pueden cobrar."
+      ],
+      "discriminator": [
+        207,
+        46,
+        7,
+        204,
+        165,
+        7,
+        203,
+        124
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "pausado",
+          "type": "bool"
+        }
+      ]
+    },
+    {
       "name": "fondear_pozo",
       "docs": [
-        "Cualquiera puede agregar SOL al pozo (por ejemplo, el admin para sembrarlo)."
+        "Cualquiera puede donar SOL a la reserva (por ejemplo, para sembrar el pozo)."
       ],
       "discriminator": [
         228,
@@ -119,7 +218,8 @@
       ],
       "accounts": [
         {
-          "name": "config"
+          "name": "config",
+          "writable": true
         },
         {
           "name": "vault",
@@ -171,9 +271,6 @@
     },
     {
       "name": "comprar_bloques",
-      "docs": [
-        "Compra `cantidad` bloques al precio fijo de la configuración."
-      ],
       "discriminator": [
         56,
         192,
@@ -186,7 +283,8 @@
       ],
       "accounts": [
         {
-          "name": "config"
+          "name": "config",
+          "writable": true
         },
         {
           "name": "vault",
@@ -219,9 +317,9 @@
     {
       "name": "iniciar_ronda",
       "docs": [
-        "El jugador compromete `bloques` para una ronda. Se descuentan ya.",
-        "`clave_sesion` es una llave efímera generada en el navegador: con ella el",
-        "cliente firma sus jugadas al final sin pedir otra aprobación a la billetera."
+        "El jugador compromete `bloques` (se descuentan ya: no hay reintentos",
+        "gratis). La semilla de la ronda se fija on-chain y es pública.",
+        "`clave_sesion` es una llave efímera del navegador que firmará las jugadas."
       ],
       "discriminator": [
         178,
@@ -260,8 +358,10 @@
     {
       "name": "liquidar_partida",
       "docs": [
-        "Solo la `game_authority` (servidor del juego) puede liquidar una ronda.",
-        "El premio queda como saldo pendiente; nunca sale SOL en esta instrucción."
+        "Solo la `game_authority` liquida. Recibe el puntaje y el premio base que",
+        "calculó repitiendo la ronda; el contrato aplica la racha, los topes, el",
+        "jackpot y el ranking de temporada. Las jugadas quedan en la transacción",
+        "para que cualquiera pueda verificar el puntaje."
       ],
       "discriminator": [
         147,
@@ -276,6 +376,10 @@
       "accounts": [
         {
           "name": "config",
+          "writable": true
+        },
+        {
+          "name": "temporada",
           "writable": true
         },
         {
@@ -300,15 +404,53 @@
           "type": "u64"
         },
         {
-          "name": "premio",
+          "name": "premio_base",
           "type": "u64"
+        },
+        {
+          "name": "jugadas",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Jugada"
+              }
+            }
+          }
         }
       ]
     },
     {
+      "name": "cerrar_temporada",
+      "docs": [
+        "Cualquiera puede cerrar una temporada vencida. `remaining_accounts` son",
+        "las cuentas `Jugador` del top, en orden. Reparte la bolsa y abre la siguiente."
+      ],
+      "discriminator": [
+        137,
+        43,
+        55,
+        219,
+        215,
+        25,
+        62,
+        71
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true
+        },
+        {
+          "name": "temporada",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "reclamar",
       "docs": [
-        "El jugador retira todo su saldo pendiente desde el vault."
+        "El jugador retira todo lo que ganó. Nunca se pausa."
       ],
       "discriminator": [
         119,
@@ -343,46 +485,6 @@
         }
       ],
       "args": []
-    },
-    {
-      "name": "retirar_casa",
-      "docs": [
-        "El admin retira ganancias de la casa. Nunca puede tocar lo que se les",
-        "debe a los jugadores (`total_pendiente`) ni la renta del vault."
-      ],
-      "discriminator": [
-        240,
-        103,
-        242,
-        173,
-        154,
-        88,
-        114,
-        159
-      ],
-      "accounts": [
-        {
-          "name": "config"
-        },
-        {
-          "name": "vault",
-          "writable": true
-        },
-        {
-          "name": "admin",
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "system_program"
-        }
-      ],
-      "args": [
-        {
-          "name": "monto",
-          "type": "u64"
-        }
-      ]
     }
   ],
   "accounts": [
@@ -410,6 +512,19 @@
         82,
         62,
         25
+      ]
+    },
+    {
+      "name": "Temporada",
+      "discriminator": [
+        148,
+        41,
+        17,
+        4,
+        167,
+        72,
+        197,
+        205
       ]
     }
   ],
@@ -440,20 +555,89 @@
             "type": "u64"
           },
           {
-            "name": "max_payout_bps",
+            "name": "max_multiplicador_bps",
+            "type": "u32"
+          },
+          {
+            "name": "goteo_bps_hora",
             "type": "u16"
           },
           {
-            "name": "max_multiplicador_bps",
-            "type": "u32"
+            "name": "jackpot_bps",
+            "type": "u16"
+          },
+          {
+            "name": "jackpot_pago_bps",
+            "type": "u16"
+          },
+          {
+            "name": "jackpot_puntaje",
+            "type": "u64"
+          },
+          {
+            "name": "temporada_bps",
+            "type": "u16"
+          },
+          {
+            "name": "temporada_duracion",
+            "type": "i64"
+          },
+          {
+            "name": "racha_puntaje_min",
+            "type": "u64"
+          },
+          {
+            "name": "racha_bono_bps",
+            "type": "u16"
+          },
+          {
+            "name": "racha_max",
+            "type": "u8"
+          },
+          {
+            "name": "pausado",
+            "type": "bool"
+          },
+          {
+            "name": "timelock_seg",
+            "docs": [
+              "Fijo desde `inicializar`; no se puede cambiar."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "propuesta",
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "ConfigParams"
+                }
+              }
+            }
+          },
+          {
+            "name": "propuesta_eta",
+            "type": "i64"
           },
           {
             "name": "total_pendiente",
             "type": "u64"
           },
           {
-            "name": "pausado",
-            "type": "bool"
+            "name": "liberado",
+            "type": "u64"
+          },
+          {
+            "name": "jackpot",
+            "type": "u64"
+          },
+          {
+            "name": "bolsa_temporada",
+            "type": "u64"
+          },
+          {
+            "name": "ultimo_goteo",
+            "type": "i64"
           },
           {
             "name": "bump",
@@ -472,6 +656,10 @@
         "kind": "struct",
         "fields": [
           {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
             "name": "game_authority",
             "type": "pubkey"
           },
@@ -488,16 +676,60 @@
             "type": "u64"
           },
           {
-            "name": "max_payout_bps",
-            "type": "u16"
-          },
-          {
             "name": "max_multiplicador_bps",
             "type": "u32"
           },
           {
-            "name": "pausado",
-            "type": "bool"
+            "name": "goteo_bps_hora",
+            "type": "u16"
+          },
+          {
+            "name": "jackpot_bps",
+            "type": "u16"
+          },
+          {
+            "name": "jackpot_pago_bps",
+            "type": "u16"
+          },
+          {
+            "name": "jackpot_puntaje",
+            "type": "u64"
+          },
+          {
+            "name": "temporada_bps",
+            "type": "u16"
+          },
+          {
+            "name": "temporada_duracion",
+            "type": "i64"
+          },
+          {
+            "name": "racha_puntaje_min",
+            "type": "u64"
+          },
+          {
+            "name": "racha_bono_bps",
+            "type": "u16"
+          },
+          {
+            "name": "racha_max",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Jugada",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "t",
+            "type": "u16"
+          },
+          {
+            "name": "x",
+            "type": "u16"
           }
         ]
       }
@@ -536,6 +768,10 @@
             "type": "u64"
           },
           {
+            "name": "racha",
+            "type": "u8"
+          },
+          {
             "name": "ronda_id",
             "type": "u64"
           },
@@ -552,8 +788,61 @@
             "type": "pubkey"
           },
           {
+            "name": "ronda_semilla",
+            "type": "u32"
+          },
+          {
             "name": "ronda_activa",
             "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Puesto",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "jugador",
+            "type": "pubkey"
+          },
+          {
+            "name": "puntaje",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Temporada",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "fin",
+            "type": "i64"
+          },
+          {
+            "name": "top",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Puesto"
+                  }
+                },
+                10
+              ]
+            }
           },
           {
             "name": "bump",
@@ -587,7 +876,7 @@
       }
     },
     {
-      "name": "ConfigActualizada",
+      "name": "ConfigAplicada",
       "type": {
         "fields": [
           {
@@ -597,10 +886,26 @@
           {
             "name": "game_authority",
             "type": "pubkey"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "ConfigPropuesta",
+      "type": {
+        "fields": [
+          {
+            "name": "params",
+            "type": {
+              "defined": {
+                "name": "ConfigParams"
+              }
+            }
           },
           {
-            "name": "fee_wallet",
-            "type": "pubkey"
+            "name": "eta",
+            "type": "i64"
           }
         ],
         "kind": "struct"
@@ -619,7 +924,15 @@
             "type": "u64"
           },
           {
-            "name": "bloques_usados",
+            "name": "semilla",
+            "type": "u32"
+          },
+          {
+            "name": "bloques",
+            "type": "u64"
+          },
+          {
+            "name": "precio_bloque",
             "type": "u64"
           },
           {
@@ -627,7 +940,23 @@
             "type": "u64"
           },
           {
+            "name": "premio_base",
+            "type": "u64"
+          },
+          {
+            "name": "racha",
+            "type": "u8"
+          },
+          {
             "name": "premio",
+            "type": "u64"
+          },
+          {
+            "name": "premio_jackpot",
+            "type": "u64"
+          },
+          {
+            "name": "temporada",
             "type": "u64"
           }
         ],
@@ -638,6 +967,30 @@
       "name": "PremioReclamado",
       "type": {
         "fields": [
+          {
+            "name": "jugador",
+            "type": "pubkey"
+          },
+          {
+            "name": "monto",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "PremioTemporada",
+      "type": {
+        "fields": [
+          {
+            "name": "temporada",
+            "type": "u64"
+          },
+          {
+            "name": "puesto",
+            "type": "u8"
+          },
           {
             "name": "jugador",
             "type": "pubkey"
@@ -665,6 +1018,10 @@
           {
             "name": "bloques",
             "type": "u64"
+          },
+          {
+            "name": "semilla",
+            "type": "u32"
           }
         ],
         "kind": "struct"
@@ -714,23 +1071,33 @@
     },
     {
       "code": 6008,
-      "name": "PremioExcesivo",
-      "msg": "El premio supera los topes permitidos"
-    },
-    {
-      "code": 6009,
       "name": "SinSaldo",
       "msg": "No hay saldo para reclamar"
     },
     {
+      "code": 6009,
+      "name": "NoAutorizado",
+      "msg": "No autorizado"
+    },
+    {
       "code": 6010,
-      "name": "FondosInsuficientes",
-      "msg": "Fondos insuficientes en el pozo"
+      "name": "SinPropuesta",
+      "msg": "No hay una propuesta de configuración"
     },
     {
       "code": 6011,
-      "name": "NoAutorizado",
-      "msg": "No autorizado"
+      "name": "TimelockActivo",
+      "msg": "El cambio todavía está en su período de espera"
+    },
+    {
+      "code": 6012,
+      "name": "TemporadaEnCurso",
+      "msg": "La temporada todavía no termina"
+    },
+    {
+      "code": 6013,
+      "name": "CuentasTemporada",
+      "msg": "Cuentas del top de temporada incorrectas"
     }
   ],
   "events": [
@@ -748,16 +1115,29 @@
       ]
     },
     {
-      "name": "ConfigActualizada",
+      "name": "ConfigAplicada",
       "discriminator": [
-        178,
-        39,
-        143,
-        113,
-        92,
+        72,
+        83,
+        129,
+        179,
         146,
-        252,
-        3
+        176,
+        209,
+        107
+      ]
+    },
+    {
+      "name": "ConfigPropuesta",
+      "discriminator": [
+        194,
+        93,
+        192,
+        94,
+        179,
+        206,
+        120,
+        63
       ]
     },
     {
@@ -784,6 +1164,19 @@
         226,
         12,
         109
+      ]
+    },
+    {
+      "name": "PremioTemporada",
+      "discriminator": [
+        47,
+        149,
+        138,
+        82,
+        164,
+        201,
+        167,
+        221
       ]
     },
     {

@@ -12,6 +12,5 @@ export async function GET() {
   } catch {
     gameAuthority = null;
   }
-  const sessions = (process.env.SESSION_SECRET?.length ?? 0) >= 32;
-  return NextResponse.json({ gameAuthority, ready: Boolean(gameAuthority && sessions) });
+  return NextResponse.json({ gameAuthority, ready: Boolean(gameAuthority) });
 }

@@ -7,6 +7,7 @@ import nacl from "tweetnacl";
 import bs58 from "bs58";
 import type { BloqueVivo, GameRef, Skin } from "@/components/GameCanvas";
 import AdminPanel from "@/components/AdminPanel";
+import { TemporadaPanel, TransparenciaPanel } from "@/components/PublicPanels";
 import ChatBox from "@/components/ChatBox";
 import { useCasino } from "@/hooks/useCasino";
 import { useAmbientAudio } from "@/hooks/useAmbientAudio";
@@ -36,7 +37,7 @@ const EVENT_LABEL: Record<Exclude<SimEvent, "pop">, string> = {
 
 type Ronda = { rondaId: string; bloques: number; claveSecreta: Uint8Array };
 type Fase = "practica" | "abriendo" | "jugando" | "liquidando";
-type Resultado = { score: number; premioLamports: number; limitadoPorPozo: boolean; signature?: string; error?: string };
+type Resultado = { score: number; premioLamports: number; racha?: number; jackpot?: boolean; signature?: string; error?: string };
 
 async function sha256Hex(text: string) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -218,7 +219,7 @@ export default function Home() {
       setResultado(data);
       await casino.refresh();
     } catch (e) {
-      setResultado({ score: 0, premioLamports: 0, limitadoPorPozo: false, error: errorMsg(e) });
+      setResultado({ score: 0, premioLamports: 0, error: errorMsg(e) });
     } finally {
       volverAPractica();
     }
@@ -321,10 +322,11 @@ export default function Home() {
               </div>
             </div>
             <div className="text-center">
-              <div className="text-[10px] text-yellow-500 font-bold uppercase tracking-widest">🔥 Pozo 🔥</div>
+              <div className="text-[10px] text-yellow-500 font-bold uppercase tracking-widest">🔥 Premios liberados 🔥</div>
               <div className="text-2xl font-black text-yellow-400 tabular-nums">
-                {sol(casino.pozoLibre).toFixed(4)} <span className="text-sm text-yellow-600">SOL</span>
+                {sol(casino.bolsas.liberado).toFixed(4)} <span className="text-sm text-yellow-600">SOL</span>
               </div>
+              <div className="text-[10px] text-fuchsia-300">💎 Jackpot {sol(casino.bolsas.jackpot).toFixed(3)} SOL</div>
             </div>
             <div className="flex gap-3 items-center">
               <button
@@ -481,7 +483,18 @@ export default function Home() {
                 ) : (
                   <>
                     <b>{resultado.score} pts</b> → +{sol(resultado.premioLamports).toFixed(4)} SOL
-                    {resultado.limitadoPorPozo && <div className="text-[10px] text-amber-300">Limitado por el tamaño del pozo.</div>}
+                    {resultado.jackpot && <div className="font-bold text-fuchsia-300">💎 ¡GANASTE EL JACKPOT!</div>}
+                    {!!resultado.racha && <div className="text-[10px]">🔥 Racha x{resultado.racha}</div>}
+                    {resultado.signature && (
+                      <a
+                        href={`/api/verificar?tx=${resultado.signature}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block text-[10px] text-cyan-300 underline mt-1"
+                      >
+                        Verificar esta ronda
+                      </a>
+                    )}
                   </>
                 )}
               </div>
@@ -507,6 +520,13 @@ export default function Home() {
                   <div className="bg-gray-800 rounded p-2">
                     <div className="text-gray-400 text-[10px]">Por cobrar</div>
                     <div className="font-mono font-bold text-lg text-green-400">{sol(pendiente).toFixed(4)}</div>
+                  </div>
+                  <div className="bg-gray-800 rounded p-2 col-span-2 flex justify-between items-center">
+                    <span className="text-gray-400 text-[10px]">
+                      Racha 🔥 · +{((casino.config?.rachaBonoBps ?? 0) / 100) * (casino.jugador?.racha ?? 0)}% al premio
+                      (≥ {casino.config?.rachaPuntajeMin.toString()} pts)
+                    </span>
+                    <span className="font-mono font-bold">x{casino.jugador?.racha ?? 0}</span>
                   </div>
                 </div>
                 {casino.config?.pausado && <p className="text-xs text-amber-400 mb-2">⏸ El juego está en pausa.</p>}
@@ -608,6 +628,8 @@ export default function Home() {
             </div>
           </div>
 
+          <TemporadaPanel casino={casino} yo={publicKey?.toBase58()} />
+          <TransparenciaPanel casino={casino} notify={notify} />
           <AdminPanel casino={casino} notify={notify} />
 
           {SHOW_DEV_TOOLS && !enRonda && (

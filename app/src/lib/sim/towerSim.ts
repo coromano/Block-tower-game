@@ -173,9 +173,11 @@ export class TowerSim {
 
     if (this.quakeTicks > 0) {
       this.quakeTicks--;
-      const fx = Math.sin(t * 0.67) * 0.02;
+      // La fase cambia con la altura: el terremoto "corta" la torre en vez de
+      // moverla entera como un bloque rígido (las columnas perfectas caen).
       for (const b of blocks) {
         const body = b.body!;
+        const fx = Math.sin(t * 0.67 + body.position.y * 0.02) * 0.02;
         Matter.Body.applyForce(body, body.position, { x: fx * body.mass, y: -0.001 * body.mass });
       }
     }

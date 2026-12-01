@@ -1,36 +1,56 @@
 # Lanzamiento de Block Tower
 
-## Cómo se mueve el dinero
+## Cómo se mueve el dinero (bóveda sin retiros)
 
 ```
-Jugador ──compra bloques──▶ VAULT (PDA del contrato) ──1 % comisión──▶ billetera de comisiones
-                                   │
-   ronda de 60 s ─▶ servidor repite la partida ─▶ liquidar_partida (premio según habilidad)
-                                   │
-Jugador ◀──────── reclamar ────────┘   (solo el propio jugador puede retirar su premio)
-Admin   ◀──── retirar_casa ───── solo el saldo libre (nunca lo que se debe a jugadores)
+Jugador ──compra──▶ VAULT (PDA) ─┬─ 1 % ─▶ billetera de comisiones
+                                 ├─ 10 % ─▶ JACKPOT
+                                 ├─ 10 % ─▶ BOLSA DE TEMPORADA
+                                 └─ resto ─▶ RESERVA ──goteo %/hora──▶ LIBERADO (premios de ronda)
+
+Ronda ─▶ servidor repite la partida ─▶ liquidar_partida ─▶ premio (+ racha) desde LIBERADO
+                                                        └▶ jackpot si puntaje ≥ objetivo
+Fin de temporada ─▶ cerrar_temporada (cualquiera) ─▶ top 10 (30/20/12/10/8/6/5/4/3/2 %)
+Jugador ◀──── reclamar ──── (nunca se pausa)
 ```
 
-- **Vault**: el SOL no lo guarda una persona, sino una cuenta controlada por el contrato.
-- **Admin (tu billetera)**: la que inicializa el juego desde la web. Puede cambiar
-  parámetros, pausar, sembrar el pozo y retirar ganancias de la casa.
-- **Game authority (llave del servidor)**: solo puede *acreditar* premios, con topes
-  on-chain (máx. 3x lo apostado en la ronda y máx. 10 % del pozo libre). No puede sacar SOL.
+- **Nadie puede retirar el SOL del vault**, ni el admin: esa instrucción no existe.
+  Solo sale como premio hacia jugadores. El único ingreso del dueño es la comisión de compra.
+- **Goteo**: el pozo no se reparte de golpe; cada hora se libera un % fijo de la reserva.
+- **Admin**: solo puede *proponer* cambios (esperan el timelock, visibles para todos),
+  pausar compras en emergencias y donar al pozo. Debe ser un multisig (Squads).
+- **Game authority** (servidor): acredita premios dentro de los topes on-chain.
+- **Límites duros en el código** (nadie los puede cambiar): comisión ≤ 10 %, goteo ≤ 5 %/h,
+  premio ≤ 5x la apuesta, bolsas ≤ 50 %, racha ≤ x2, timelock ≥ 1 h.
+
+### Auditoría
+- La **semilla** de cada ronda la fija el contrato en `iniciar_ronda` (pública).
+- Las **jugadas** quedan dentro de la transacción de `liquidar_partida`.
+- Cualquiera puede repetir la ronda: `GET /api/verificar?tx=<firma>` devuelve
+  `"verificado": true` si puntaje y premio coinciden con la simulación.
+- El panel **🔍 Transparencia** muestra vault, bolsas, admin, servidor y si el
+  programa ya es inmutable.
 
 ### Pago por habilidad
-1. El jugador compromete N bloques con `iniciar_ronda` (se descuentan ya, no hay reintentos gratis).
-2. Juega 60 s. El cliente solo registra sus lanzamientos `{tick, x}`.
-3. El servidor repite la ronda con la misma semilla y física determinista y calcula:
-   `puntos = segundos vivo × (1 + 0.25 × niveles de altura)` por bloque.
-4. Premio = `precio × 0.9 × min(3, puntos / 40)` por bloque. Valores en `app/src/lib/skill.ts`.
+`puntos = segundos vivo × (1 + 0.25 × niveles de altura)` por bloque;
+premio base = `precio × 0.9 × min(3, puntos / 40)`; la racha suma +20 % por ronda
+seguida sobre el mínimo (hasta x2). Valores en `app/src/lib/skill.ts` y en la config.
+
+## Gobernanza recomendada
+1. **Beta (devnet)**: upgrade authority y admin en un multisig Squads
+   (https://app.squads.so), p. ej. 2 de 3 firmas.
+2. **Auditoría** del contrato + build verificable (`solana-verify`).
+3. **Inmutable**: `solana program set-upgrade-authority <PROGRAM_ID> --final`.
+   Desde ahí nadie, ni el multisig, puede cambiar el código.
 
 ## Paso 1 — Desplegar el contrato (devnet primero)
 
 ```bash
-anchor keys sync          # genera el ID del programa y actualiza declare_id!
 anchor build
 anchor deploy --provider.cluster devnet
-anchor keys list          # este es tu NEXT_PUBLIC_PROGRAM_ID
+# Inicializar (solo la upgrade authority puede): desde la web, panel 👑,
+# con el multisig como "Admin". Después:
+solana program set-upgrade-authority <PROGRAM_ID> --new-upgrade-authority <VAULT_SQUADS> --skip-new-upgrade-authority-signer-check
 ```
 
 Después de `anchor build`, copia el IDL nuevo al frontend:
@@ -61,29 +81,27 @@ Necesita un poco de SOL para pagar las comisiones de red de las liquidaciones.
 | `NEXT_PUBLIC_SOLANA_CLUSTER` | `devnet` o `mainnet-beta` |
 | `NEXT_PUBLIC_PROGRAM_ID` | el de `anchor keys list` |
 | `GAME_AUTHORITY_SECRET_KEY` | contenido de `authority.json` (secreto) |
-| `SESSION_SECRET` | `openssl rand -hex 32` (secreto) |
 
 4. Deploy.
 
-## Paso 4 — Conectar tu billetera de tesorería
-
-1. Abre la web desplegada y conecta **tu** billetera (Phantom/Solflare/Backpack).
-2. Aparece el panel **👑 Tesorería (admin)**: la autoridad del juego se completa sola
-   desde el servidor; elige la billetera de comisiones, precio y topes.
-3. **Inicializar casino** → tu billetera queda como admin.
-4. **Fondear pozo** con el SOL inicial para pagar premios.
+## Paso 4 — Inicializar
+1. Abre la web con la billetera que es upgrade authority: aparece **👑 Administración**.
+2. Pon como *Admin* la dirección del multisig, revisa parámetros y **Inicializar casino**.
+3. **Fondear** la reserva con el SOL inicial (no se puede retirar: solo sale como premios).
 
 ## Antes de pasar a mainnet
 - Calibrar `app/src/lib/skill.ts` con datos de devnet (el retorno promedio real).
 - Auditoría del contrato.
 - Revisar la regulación de juegos con dinero real en los países donde opere.
 - Limitación conocida: el cliente conoce la semilla de su ronda (la necesita para
-  mostrar los eventos), así que un bot podría optimizar sus lanzamientos. Para eliminarlo
-  habría que transmitir los eventos desde el servidor en tiempo real.
+  mostrar los eventos), así que un bot podría optimizar sus lanzamientos.
+- La game authority es el único punto de confianza que queda: si se filtra su llave,
+  podría acreditar premios inflados dentro de los topes. Se reemplaza con
+  `proponer_config` (con timelock) y todo lo que firma es auditable con /api/verificar.
 
 ## Tests
 
 ```bash
-anchor test                       # 16 tests del contrato en validador local
+anchor test                       # 17 tests del contrato + cargo test (ranking)
 cd app && npm run lint && npm run build
 ```
