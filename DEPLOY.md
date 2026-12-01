@@ -1,5 +1,18 @@
 # Lanzamiento de Block Tower
 
+## Despliegue actual (devnet)
+
+| | Dirección |
+|---|---|
+| Programa | `ACL72wX9trDQ6YYJdbhYAPmZXfirVejpmCqBnThN5VfV` |
+| Vault (SOL del juego) | `3Fjc4akGzXTXwrVg2hrgWRGS1DyFRSJKhWNu8j66dkvt` |
+| Multisig Squads (2 de 2) | `Eh6ncv6fb7rWCEgnqi7cEaGvntKLFbegLehTFxBogZuo` |
+| Vault del multisig = admin + upgrade authority | `BZYabhV1HWagGuyZN9PPpYGzbHZLVsw13nQMKnEgYoxC` |
+| Game authority (servidor) | `AXNbURcrXmeTYqZnFfi7X2VuXiR99xKkjzqZw4wd2Vuc` |
+| Comisiones | `26iqDnyRhSfQXP5px9tfMrUrjyCeCqkxFPU7rmyB1KQu` |
+
+Timelock de configuración: 24 h. Goteo: 1 %/hora.
+
 ## Cómo se mueve el dinero (bóveda sin retiros)
 
 ```
